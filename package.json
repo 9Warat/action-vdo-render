@@ -1,0 +1,10 @@
+{
+  "name": "action-vdo-render",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Render runner only: turns a packed HyperFrames composition into an MP4 on GitHub Actions.",
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "hyperframes": "0.9.45"
+  }
+}

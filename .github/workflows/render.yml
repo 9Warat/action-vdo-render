@@ -1,0 +1,159 @@
+# Public render runner for Action VDO. The app packs a composed clip (index.html, voice, music, images)
+# into a draft release asset, starts this workflow with the release tag, downloads the "video" artifact,
+# then deletes the release and this run (its logs and artifacts). Public repos get free Actions minutes
+# without a monthly limit. Nothing here holds secrets: the job only renders what it is handed.
+#
+# Split render: `segments` cuts the clip at whole seconds, e.g. [{"i":0,"e":20},{"i":1,"s":20,"e":40},{"i":2,"s":40}].
+# Every part renders its own span in parallel (picture only is kept); one more job renders the whole clip
+# at 1 frame per second just for its sound; "merge" joins the parts by stream copy and adds that sound.
+name: render
+run-name: render ${{ inputs.job }}
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: release tag holding comp.tgz
+        required: true
+      quality:
+        description: draft | standard | high
+        default: standard
+      segments:
+        description: JSON list of parts [{"i":0,"s":0,"e":20},...]
+        default: '[{"i":0}]'
+      hf:
+        description: HyperFrames version the app renders with (installed when it differs from the lock)
+        default: ""
+permissions:
+  contents: read
+env:
+  HYPERFRAMES_NO_TELEMETRY: "1"
+  DO_NOT_TRACK: "1"
+  HYPERFRAMES_NO_UPDATE_CHECK: "1"
+  HYPERFRAMES_SKIP_SKILLS: "1"
+jobs:
+  part:
+    name: part ${{ matrix.seg.i }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: true
+      matrix:
+        seg: ${{ fromJSON(inputs.segments) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: match renderer version
+        if: ${{ inputs.hf != '' }}
+        env:
+          HF: ${{ inputs.hf }}
+        run: |
+          case "$HF" in *[!0-9A-Za-z.-]*) echo "bad version"; exit 1;; esac
+          have=$(node -p "require('hyperframes/package.json').version")
+          if [ "$have" != "$HF" ]; then npm install --no-save --no-audit --no-fund "hyperframes@$HF"; fi
+      - name: ffmpeg
+        run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+      - name: fetch job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.job }}" -p comp.tgz -D job
+          mkdir comp && tar -xzf job/comp.tgz -C comp
+      - name: render
+        env:
+          START: ${{ matrix.seg.s }}
+          END: ${{ matrix.seg.e }}
+        run: |
+          export HYPERFRAMES_BROWSER_PATH="$(command -v google-chrome || command -v chromium)"
+          args=()
+          if [ -n "$START" ] && [ "$START" != "0" ]; then args+=(--start "$START"); fi
+          if [ -n "$END" ]; then args+=(--end "$END"); fi
+          mkdir -p out
+          start=$(date +%s)
+          node node_modules/hyperframes/bin/hyperframes.mjs render comp -o out/part.mp4 --quality "${{ inputs.quality }}" --quiet "${args[@]}"
+          echo "{\"renderSeconds\": $(( $(date +%s) - start ))}" > out/part.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.seg.i }}
+          path: out/
+          retention-days: 1
+
+  # The sound of the whole clip, only when it is split: the same render at 1 fps (a few dozen frames).
+  audio:
+    if: ${{ contains(inputs.segments, '"i":1') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: match renderer version
+        if: ${{ inputs.hf != '' }}
+        env:
+          HF: ${{ inputs.hf }}
+        run: |
+          case "$HF" in *[!0-9A-Za-z.-]*) echo "bad version"; exit 1;; esac
+          have=$(node -p "require('hyperframes/package.json').version")
+          if [ "$have" != "$HF" ]; then npm install --no-save --no-audit --no-fund "hyperframes@$HF"; fi
+      - name: ffmpeg
+        run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+      - name: fetch job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "${{ inputs.job }}" -p comp.tgz -D job
+          mkdir comp && tar -xzf job/comp.tgz -C comp
+      - name: render sound
+        run: |
+          export HYPERFRAMES_BROWSER_PATH="$(command -v google-chrome || command -v chromium)"
+          mkdir -p out
+          node node_modules/hyperframes/bin/hyperframes.mjs render comp -o out/audio.mp4 --fps 1 --quality "${{ inputs.quality }}" --quiet
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audio
+          path: out/
+          retention-days: 1
+
+  merge:
+    needs: [part, audio]
+    if: ${{ !cancelled() && needs.part.result == 'success' && needs.audio.result != 'failure' && needs.audio.result != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: ffmpeg
+        run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: parts
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.audio.result == 'success' }}
+        with:
+          name: audio
+          path: audio
+      - name: join
+        run: |
+          mkdir -p out
+          n=$(ls -d parts/part-* | wc -l)
+          if [ "$n" -eq 1 ]; then
+            cp parts/part-0/part.mp4 out/video.mp4
+          else
+            : > list.txt
+            for i in $(seq 0 $((n - 1))); do echo "file '$PWD/parts/part-$i/part.mp4'" >> list.txt; done
+            ffmpeg -v error -y -f concat -safe 0 -i list.txt -i audio/audio.mp4 -map 0:v -map 1:a -c copy -shortest -movflags +faststart out/video.mp4
+          fi
+          # The longest part is how long the render took; the parts ran side by side.
+          secs=$(cat parts/part-*/part.json | grep -o '[0-9]\+' | sort -n | tail -1)
+          echo "{\"renderSeconds\": ${secs:-0}, \"parts\": $n}" > out/render.json
+          ls -l out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video
+          path: out/
+          retention-days: 1
