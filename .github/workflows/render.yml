@@ -54,17 +54,20 @@ jobs:
           case "$HF" in *[!0-9A-Za-z.-]*) echo "bad version"; exit 1;; esac
           have=$(node -p "require('hyperframes/package.json').version")
           if [ "$have" != "$HF" ]; then npm install --no-save --no-audit --no-fund "hyperframes@$HF"; fi
-      # apt mirrors sometimes hang for hours: each try is cut short, then a static build is fetched instead.
+      # A static build from GitHub's own release storage (seconds); apt only if that fails, each try cut
+      # short (apt mirrors sometimes hang for hours).
       - name: ffmpeg
         timeout-minutes: 15
         run: |
           command -v ffmpeg && exit 0
+          b=ffmpeg-master-latest-linux64-gpl
+          if curl -fsSL --retry 3 -m 180 "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$b.tar.xz" | tar -xJ -C /tmp; then
+            sudo cp "/tmp/$b/bin/ffmpeg" "/tmp/$b/bin/ffprobe" /usr/local/bin/ && ffmpeg -version | head -1 && exit 0
+          fi
           for i in 1 2; do
             sudo timeout 180 apt-get update -qq -o Acquire::Retries=2 && sudo timeout 300 apt-get install -y -qq --no-install-recommends ffmpeg && exit 0
           done
-          curl -fsSL --retry 3 -m 300 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz | tar -xJ -C /tmp
-          sudo cp /tmp/ffmpeg-master-latest-linux64-gpl/bin/ffmpeg /tmp/ffmpeg-master-latest-linux64-gpl/bin/ffprobe /usr/local/bin/
-          ffmpeg -version | head -1
+          exit 1
       - name: fetch job
         env:
           GH_TOKEN: ${{ github.token }}
@@ -110,17 +113,20 @@ jobs:
           case "$HF" in *[!0-9A-Za-z.-]*) echo "bad version"; exit 1;; esac
           have=$(node -p "require('hyperframes/package.json').version")
           if [ "$have" != "$HF" ]; then npm install --no-save --no-audit --no-fund "hyperframes@$HF"; fi
-      # apt mirrors sometimes hang for hours: each try is cut short, then a static build is fetched instead.
+      # A static build from GitHub's own release storage (seconds); apt only if that fails, each try cut
+      # short (apt mirrors sometimes hang for hours).
       - name: ffmpeg
         timeout-minutes: 15
         run: |
           command -v ffmpeg && exit 0
+          b=ffmpeg-master-latest-linux64-gpl
+          if curl -fsSL --retry 3 -m 180 "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$b.tar.xz" | tar -xJ -C /tmp; then
+            sudo cp "/tmp/$b/bin/ffmpeg" "/tmp/$b/bin/ffprobe" /usr/local/bin/ && ffmpeg -version | head -1 && exit 0
+          fi
           for i in 1 2; do
             sudo timeout 180 apt-get update -qq -o Acquire::Retries=2 && sudo timeout 300 apt-get install -y -qq --no-install-recommends ffmpeg && exit 0
           done
-          curl -fsSL --retry 3 -m 300 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz | tar -xJ -C /tmp
-          sudo cp /tmp/ffmpeg-master-latest-linux64-gpl/bin/ffmpeg /tmp/ffmpeg-master-latest-linux64-gpl/bin/ffprobe /usr/local/bin/
-          ffmpeg -version | head -1
+          exit 1
       - name: fetch job
         env:
           GH_TOKEN: ${{ github.token }}
@@ -144,17 +150,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # apt mirrors sometimes hang for hours: each try is cut short, then a static build is fetched instead.
+      # A static build from GitHub's own release storage (seconds); apt only if that fails, each try cut
+      # short (apt mirrors sometimes hang for hours).
       - name: ffmpeg
         timeout-minutes: 15
         run: |
           command -v ffmpeg && exit 0
+          b=ffmpeg-master-latest-linux64-gpl
+          if curl -fsSL --retry 3 -m 180 "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$b.tar.xz" | tar -xJ -C /tmp; then
+            sudo cp "/tmp/$b/bin/ffmpeg" "/tmp/$b/bin/ffprobe" /usr/local/bin/ && ffmpeg -version | head -1 && exit 0
+          fi
           for i in 1 2; do
             sudo timeout 180 apt-get update -qq -o Acquire::Retries=2 && sudo timeout 300 apt-get install -y -qq --no-install-recommends ffmpeg && exit 0
           done
-          curl -fsSL --retry 3 -m 300 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz | tar -xJ -C /tmp
-          sudo cp /tmp/ffmpeg-master-latest-linux64-gpl/bin/ffmpeg /tmp/ffmpeg-master-latest-linux64-gpl/bin/ffprobe /usr/local/bin/
-          ffmpeg -version | head -1
+          exit 1
       - uses: actions/download-artifact@v4
         with:
           pattern: part-*
